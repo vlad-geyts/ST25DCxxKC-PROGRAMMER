@@ -115,6 +115,8 @@ Bus validation: LeCroy HDO4034 with I2C decoder.
     After registration of "Button 1", execute I2C command sequence (Ref A: section 6.5.1 & 6.5.3, Fig 35) to read content of the Dynamic Registers.
     NOTE: these are Dynamic Registers (not User Memory), accessed with the user memory device select (A6h/A7h).
           2000h..2007h is contiguous (2001h is Reserved, RO), so a single sequential read of 8 bytes covers all of them.
+    CAUTION: IT_STS_Dyn is cleared (00h) once read (Ref A: section 5.4.4). The Phase 2 read consumes pending interrupt flags;
+             a second read shows 00h. Relevant when GPO/INT handling is added later.
 
         Parameter Name  Device select           Address         Type    Factory value
         GPO_CTRL_Dyn    E2=0, E1=1, E0=1        2000h           R/W     00000001b
@@ -229,8 +231,10 @@ Bus validation: LeCroy HDO4034 with I2C decoder.
 # Firmware notes
     - Code structure: st25dv.cpp/.h driver (read, writeByte, presentPassword, waitReady), hmi.cpp/.h (buttons, LEDs), main.cpp (state machine / serial menu).
     - Write path restricted to a whitelist of addresses (EH_MODE only for now).
-    - ESP32-S3 supported CPU frequencies: 240/160/80/40/20/10 MHz. platformio.ini sets board_build.f_cpu = 60 MHz,
-      which is not a supported value - check the actual frequency in the startup printout.
+    - ESP32-S3 supported CPU frequencies: 240/160/80/40/20/10 MHz. The earlier setting board_build.f_cpu = 60 MHz
+      was not a valid value and the CPU fell back to 240 MHz. Changed to 80 MHz; confirmed by startup printout (2026-12-10).
+    - Startup delay 5 s (2 s was too short to switch from upload to the serial monitor).
+    - Phase 1 verified on prototype 2026-12-10: probe A6h/AEh OK, EH_MODE = 01h (factory value).
 
 
 # References:
