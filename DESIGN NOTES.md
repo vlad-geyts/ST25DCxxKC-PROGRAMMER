@@ -235,6 +235,8 @@ Bus validation: LeCroy HDO4034 with I2C decoder.
       was not a valid value and the CPU fell back to 240 MHz. Changed to 80 MHz; confirmed by startup printout (2026-12-10).
     - Startup delay 5 s (2 s was too short to switch from upload to the serial monitor).
     - Phase 1 verified on prototype 2026-12-10: probe A6h/AEh OK, EH_MODE = 01h (factory value).
+    - Phase 2 verified on prototype 2026-12-10: A7h -> 01 FF 08 00 00 00 00 00 (all factory values, VCC_ON = 1).
+      Reserved 2001h reads FFh but does NOT break the sequential read (no dead state; following bytes valid).
 
 
 # References:

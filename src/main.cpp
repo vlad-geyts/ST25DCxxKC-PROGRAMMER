@@ -1,6 +1,7 @@
 // ST25DVxxKC-PROGRAMMER - see "DESIGN NOTES.md".
 // Phase 1: random address read of EH_MODE (system memory 0002h) on Button 1 / serial '1'.
 // Phase 2: sequential read of dynamic registers 2000h..2007h on serial '2'.
+// Phase 3: sequential reads of selected system registers on serial '3'.
 #include <Arduino.h>
 #include <Wire.h>
 
@@ -103,6 +104,47 @@ static void phase2ReadDynamic() {
   if (!(d[2] & 0x08)) Serial.println("  WARNING: VCC_ON = 0 (no VCC or LPD high?)");
 }
 
+// ---- Phase 3: sequential random reads of selected system registers (4 blocks, AEh/AFh) ----
+static void phase3ReadSystem() {
+  Serial.println("\n[Phase 3] Sequential random reads: system memory (4 blocks)");
+  txBegin(ledRead);
+  uint8_t a[3], b[1], c[2], d[10];
+  memset(a, 0xFF, sizeof(a)); memset(b, 0xFF, sizeof(b)); memset(c, 0xFF, sizeof(c)); memset(d, 0xFF, sizeof(d));
+  const uint8_t rcA = tag.read(st25::DEV_SYS, st25::REG_GPO1, a, sizeof(a));     // GPO1, GPO2, EH_MODE
+  const uint8_t rcB = tag.read(st25::DEV_SYS, st25::REG_I2C_CFG, b, sizeof(b));  // I2C_CFG
+  const uint8_t rcC = tag.read(st25::DEV_SYS, st25::REG_DSFID, c, sizeof(c));    // DSFID, AFI
+  const uint8_t rcD = tag.read(st25::DEV_SYS, st25::REG_IC_REF, d, sizeof(d));   // IC_REF, UID[8], IC_REV
+  const bool ok = !rcA && !rcB && !rcC && !rcD;
+  txEnd(ledRead, ok);
+
+  if (!ok) {
+    Serial.printf("  FAIL: rcA=%u rcB=%u rcC=%u rcD=%u\n", rcA, rcB, rcC, rcD);
+    return;
+  }
+  static const char *const kGpo1[8] = {"GPO_EN", "RF_USER_EN", "RF_ACTIVITY_EN", "RF_INTERRUPT_EN",
+                                       "FIELD_CHANGE_EN", "RF_PUT_MSG_EN", "RF_GET_MSG_EN", "RF_WRITE_EN"};
+  printReg("GPO1", 0x0000, a[0], kGpo1);
+  const uint8_t itTime = (a[1] >> 2) & 0x07;
+  Serial.printf("  0001h %-13s = %02Xh  [%s%sIT_TIME=%u -> pulse %.1f us]\n", "GPO2", a[1],
+                (a[1] & 0x01) ? "I2C_WRITE_EN " : "", (a[1] & 0x02) ? "I2C_RF_OFF_EN " : "", itTime,
+                301.0 - itTime * 37.65);
+  Serial.printf("  0002h %-13s = %02Xh  [%s]\n", "EH_MODE", a[2], (a[2] & 1) ? "EH on demand only" : "EH forced after boot");
+  Serial.printf("  000Eh %-13s = %02Xh  [device code %Xh, E0=%u, RF_SWITCHOFF_EN=%u]\n", "I2C_CFG", b[0],
+                b[0] & 0x0F, (b[0] >> 4) & 1, (b[0] >> 5) & 1);
+  Serial.printf("  0012h %-13s = %02Xh\n", "DSFID", c[0]);
+  Serial.printf("  0013h %-13s = %02Xh\n", "AFI", c[1]);
+  Serial.printf("  0017h %-13s = %02Xh  [%s]\n", "IC_REF", d[0],
+                d[0] == 0x50 ? "ST25DV04KC" : d[0] == 0x51 ? "ST25DV16KC / ST25DV64KC" : "unexpected");
+  Serial.printf("  0018h %-13s = ", "UID (MSB..LSB)");
+  for (int i = 8; i >= 1; i--) Serial.printf("%02X%s", d[i], i > 1 ? " " : "\n");
+  Serial.printf("  0020h %-13s = %02Xh\n", "IC_REV", d[9]);
+
+  // Sanity checks against datasheet / factory values
+  if (b[0] != 0x1A) Serial.println("  NOTE: I2C_CFG differs from factory value 1Ah");
+  if (d[8] != 0xE0 || d[7] != 0x02) Serial.println("  WARNING: UID MSBs are not E0h 02h (ISO15693 / ST)");
+  Serial.println("  I2C_PWD (0900h) not read: requires open I2C security session (Phase 4).");
+}
+
 static void probeAll(bool verbose) {
   const uint8_t rcU = tag.probe(st25::DEV_USER);
   const uint8_t rcS = tag.probe(st25::DEV_SYS);
@@ -113,7 +155,7 @@ static void probeAll(bool verbose) {
 }
 
 static void printHelp() {
-  Serial.println("Commands: 1 = Phase 1 (read EH_MODE), 2 = Phase 2 (read dynamic regs), p = probe tag, h = help");
+  Serial.println("Commands: 1 = Phase 1 (read EH_MODE), 2 = Phase 2 (read dynamic regs), 3 = Phase 3 (read system regs), p = probe tag, h = help");
   Serial.println("Buttons:  Button 1 = Phase 1, Button 2 = (Phase 4, not implemented yet)");
 }
 
@@ -158,6 +200,7 @@ void loop() {
     switch (Serial.read()) {
       case '1': phase1ReadEhMode(); break;
       case '2': phase2ReadDynamic(); break;
+      case '3': phase3ReadSystem(); break;
       case 'p': probeAll(true); break;
       case 'h': case '?': printHelp(); break;
       default: break;
