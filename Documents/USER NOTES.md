@@ -66,3 +66,24 @@ TX AE 00 17 | RX AF -> 51 FA 3D DC 65 67 51 02 E0 13 | rc=0 (OK)
   0018h UID (MSB..LSB) = E0 02 51 67 65 DC 3D FA
   0020h IC_REV        = 13h
   I2C_PWD (0900h) not read: requires open I2C security session (Phase 4).
+
+
+# Phase 4
+
+How to run it:
+   - Button 2 or serial key 4 writes EH_MODE = 00h (energy harvesting forced on after boot).
+   - Serial key r writes EH_MODE back to the factory value 01h, using the same sequence.
+   - The I²C password is in kI2cPassword and set to the factory value, all zeros.
+
+Sequence:
+  1. Present the password.
+  2. Check that I2C_SSO_Dyn reads 01h, meaning the session is open.
+  3. Write EH_MODE.
+  4. Poll for ACK until the write finishes, with a 10 ms timeout.
+  5. Read EH_MODE back.
+  6. Read EH_CTRL_Dyn. After writing 00h, EH_EN must be 1.
+  7. Close the session by presenting a deliberately wrong password, then check that I2C_SSO_Dyn reads 00h.
+
+Step 7 runs even when an earlier step fails, so the session never stays open. The password bytes are never printed. If any step fails, LED 2 blinks fast and the log ends with `RESULT: FAIL`.
+
+After `r`, EH_EN stays at 1 until the next power cycle. The datasheet specifies this (Table 43), so the restore doesn't treat it as a failure.

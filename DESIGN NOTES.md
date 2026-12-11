@@ -191,6 +191,11 @@ Bus validation: LeCroy HDO4034 with I2C decoder.
 
         To restore factory state: same sequence with New User value = 01h.
 
+        Firmware: Button 2 / serial '4' = write 00h; serial 'r' = restore factory 01h (same sequence).
+        Step 7 is always executed once a password has been presented, also when an earlier step failed,
+        so the session never stays open. The wrong password used to close it is the bitwise inverse of the valid one.
+        After restore (01h), EH_EN stays 1 until the next power cycle (Ref A: Table 43) - not a failure.
+
 
 # Validation with LeCroy HDO4034
     Decoder setup:

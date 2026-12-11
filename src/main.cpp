@@ -2,6 +2,7 @@
 // Phase 1: random address read of EH_MODE (system memory 0002h) on Button 1 / serial '1'.
 // Phase 2: sequential read of dynamic registers 2000h..2007h on serial '2'.
 // Phase 3: sequential reads of selected system registers on serial '3'.
+// Phase 4: write EH_MODE = 00h in an I2C security session on Button 2 / serial '4'; 'r' restores factory 01h.
 #include <Arduino.h>
 #include <Wire.h>
 
@@ -145,6 +146,83 @@ static void phase3ReadSystem() {
   Serial.println("  I2C_PWD (0900h) not read: requires open I2C security session (Phase 4).");
 }
 
+// ---- Phase 4: write EH_MODE (system memory 0002h) inside an I2C security session ----
+// I2C password, MSB first. Factory value: 00000000 00000000h.
+static const uint8_t kI2cPassword[8] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+
+constexpr uint8_t EH_MODE_FORCED  = 0x00;  // EH forced after boot (Phase 4 target)
+constexpr uint8_t EH_MODE_FACTORY = 0x01;  // EH on demand only (factory value)
+
+static bool readSso(uint8_t &sso) {
+  return tag.readByte(st25::DEV_USER, st25::DYN_I2C_SSO, sso) == st25::OK;
+}
+
+// Close the session by presenting a password guaranteed to be wrong (bitwise inverse), then verify.
+static bool closeSession() {
+  uint8_t wrong[8];
+  for (int i = 0; i < 8; i++) wrong[i] = ~kI2cPassword[i];
+  Serial.println("  Step 7: close I2C security session (present wrong password)");
+  tag.presentPassword(wrong);
+  uint8_t sso = 0xFF;
+  const bool ok = readSso(sso) && sso == 0x00;
+  Serial.printf("          I2C_SSO_Dyn = %02Xh -> %s\n", sso, ok ? "closed" : "NOT CLOSED");
+  return ok;
+}
+
+static void phase4WriteEhMode(uint8_t newVal) {
+  Serial.printf("\n[Phase 4] Write EH_MODE @ 0002h = %02Xh (%s)\n", newVal,
+                newVal == EH_MODE_FACTORY ? "restore factory: EH on demand only" : "EH forced after boot");
+  txBegin(ledWrite);
+  bool ok = false;
+  bool sessionMayBeOpen = false;
+  uint8_t rc, sso = 0xFF, val = 0xFF, ehCtrl = 0xFF;
+  uint32_t polls = 0, us = 0;
+
+  do {
+    Serial.println("  Step 1: present I2C password");
+    rc = tag.presentPassword(kI2cPassword);
+    sessionMayBeOpen = true;
+    if (rc != st25::OK) { Serial.printf("  FAIL: present password rc=%u (%s)\n", rc, st25::statusStr(rc)); break; }
+
+    Serial.println("  Step 2: verify I2C_SSO_Dyn = 01h");
+    if (!readSso(sso)) { Serial.println("  FAIL: cannot read I2C_SSO_Dyn"); break; }
+    if (sso != 0x01) { Serial.printf("  FAIL: I2C_SSO_Dyn = %02Xh, session not open (wrong password?)\n", sso); break; }
+
+    Serial.println("  Step 3: byte write EH_MODE");
+    rc = tag.writeByte(st25::DEV_SYS, st25::REG_EH_MODE, newVal);
+    if (rc != st25::OK) { Serial.printf("  FAIL: write rc=%u (%s)\n", rc, st25::statusStr(rc)); break; }
+
+    Serial.println("  Step 4: ACK polling (tW <= 5 ms, timeout 10 ms)");
+    rc = tag.waitReady(st25::DEV_SYS, 10, &polls, &us);
+    if (rc != st25::OK) { Serial.println("  FAIL: device not ready after 10 ms"); break; }
+
+    Serial.println("  Step 5: read back EH_MODE");
+    if (tag.readByte(st25::DEV_SYS, st25::REG_EH_MODE, val) != st25::OK) { Serial.println("  FAIL: read back"); break; }
+    if (val != newVal) { Serial.printf("  FAIL: read back %02Xh, expected %02Xh\n", val, newVal); break; }
+
+    Serial.println("  Step 6: read EH_CTRL_Dyn");
+    if (tag.readByte(st25::DEV_USER, st25::DYN_EH_CTRL, ehCtrl) != st25::OK) { Serial.println("  FAIL: read EH_CTRL_Dyn"); break; }
+    if (newVal == EH_MODE_FORCED && !(ehCtrl & 0x01)) {
+      Serial.printf("  FAIL: EH_CTRL_Dyn = %02Xh, EH_EN not set after writing EH_MODE = 0\n", ehCtrl);
+      break;
+    }
+    ok = true;
+  } while (false);
+
+  // Always leave with the session closed (it would otherwise stay open until power-off).
+  if (sessionMayBeOpen && !closeSession()) ok = false;
+  txEnd(ledWrite, ok);
+
+  if (ok) {
+    Serial.printf("  PASS: EH_MODE = %02Xh, tW = %lu us (%lu polls), EH_CTRL_Dyn = %02Xh [EH_EN=%u EH_ON=%u]\n", val,
+                  (unsigned long)us, (unsigned long)polls, ehCtrl, ehCtrl & 1, (ehCtrl >> 1) & 1);
+    if (newVal == EH_MODE_FACTORY)
+      Serial.println("  NOTE: writing 1 does not clear EH_EN until next power cycle (Ref A: Table 43).");
+  } else {
+    Serial.println("  RESULT: FAIL");
+  }
+}
+
 static void probeAll(bool verbose) {
   const uint8_t rcU = tag.probe(st25::DEV_USER);
   const uint8_t rcS = tag.probe(st25::DEV_SYS);
@@ -155,8 +233,13 @@ static void probeAll(bool verbose) {
 }
 
 static void printHelp() {
-  Serial.println("Commands: 1 = Phase 1 (read EH_MODE), 2 = Phase 2 (read dynamic regs), 3 = Phase 3 (read system regs), p = probe tag, h = help");
-  Serial.println("Buttons:  Button 1 = Phase 1, Button 2 = (Phase 4, not implemented yet)");
+  Serial.println("Commands: 1 = Phase 1 (read EH_MODE)");
+  Serial.println("          2 = Phase 2 (read dynamic regs)");
+  Serial.println("          3 = Phase 3 (read system regs)");
+  Serial.println("          4 = Phase 4 (write EH_MODE = 00h, EH forced after boot)");
+  Serial.println("          r = restore EH_MODE to factory value 01h");
+  Serial.println("          p = probe tag, h = help");
+  Serial.println("Buttons:  Button 1 = Phase 1, Button 2 = Phase 4");
 }
 
 void setup() {
@@ -193,10 +276,7 @@ void loop() {
   if (now - lastSample >= hmi::SAMPLE_MS) {
     lastSample = now;
     if (btnRead.sample()) phase1ReadEhMode();
-    if (btnWrite.sample()) {
-      Serial.println("\n[Button 2] Phase 4 not implemented yet");
-      ledWrite.showResult(false);
-    }
+    if (btnWrite.sample()) phase4WriteEhMode(EH_MODE_FORCED);
   }
 
   if (Serial.available()) {
@@ -204,6 +284,8 @@ void loop() {
       case '1': phase1ReadEhMode(); break;
       case '2': phase2ReadDynamic(); break;
       case '3': phase3ReadSystem(); break;
+      case '4': phase4WriteEhMode(EH_MODE_FORCED); break;
+      case 'r': phase4WriteEhMode(EH_MODE_FACTORY); break;
       case 'p': probeAll(true); break;
       case 'h': case '?': printHelp(); break;
       default: break;
