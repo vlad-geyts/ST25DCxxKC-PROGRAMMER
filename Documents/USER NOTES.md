@@ -87,3 +87,59 @@ Sequence:
 Step 7 runs even when an earlier step fails, so the session never stays open. The password bytes are never printed. If any step fails, LED 2 blinks fast and the log ends with `RESULT: FAIL`.
 
 After `r`, EH_EN stays at 1 until the next power cycle. The datasheet specifies this (Table 43), so the restore doesn't treat it as a failure.
+
+
+--- ST25DVxxKC-PROGRAMMER ---
+Chip: ESP32-S3, CPU 80 MHz, SDK v5.5.5
+I2C: SDA=GPIO48 SCL=GPIO47 100000 Hz
+Probe A6h (user/dyn): OK | AEh (system): OK
+Commands: 1 = Phase 1 (read EH_MODE)
+          2 = Phase 2 (read dynamic regs)
+          3 = Phase 3 (read system regs)
+          4 = Phase 4 (write EH_MODE = 00h, EH forced after boot)
+          r = restore EH_MODE to factory value 01h
+          p = probe tag, h = help
+Buttons:  Button 1 = Phase 1, Button 2 = Phase 4
+
+4
+[Phase 4] Write EH_MODE @ 0002h = 00h (EH forced after boot)
+  Step 1: present I2C password
+TX AE 09 00 <pwd x8> 09 <pwd x8> | rc=0 (OK)
+  Step 2: verify I2C_SSO_Dyn = 01h
+TX A6 20 04 | RX A7 -> 01 | rc=0 (OK)
+  Step 3: byte write EH_MODE
+TX AE 00 02 00 | rc=0 (OK)
+  Step 4: ACK polling (tW <= 5 ms, timeout 10 ms)
+POLL AE: 16 polls, 4185 us | ready
+  Step 5: read back EH_MODE
+TX AE 00 02 | RX AF -> 00 | rc=0 (OK)
+  Step 6: read EH_CTRL_Dyn
+TX A6 20 02 | RX A7 -> 0B | rc=0 (OK)
+  Step 7: close I2C security session (present wrong password)
+TX AE 09 00 <pwd x8> 09 <pwd x8> | rc=0 (OK)
+TX A6 20 04 | RX A7 -> 00 | rc=0 (OK)
+          I2C_SSO_Dyn = 00h -> closed
+  PASS: EH_MODE = 00h, tW = 4185 us (16 polls), EH_CTRL_Dyn = 0Bh [EH_EN=1 EH_ON=1]
+
+  r
+[Phase 4] Write EH_MODE @ 0002h = 01h (restore factory: EH on demand only)
+  Step 1: present I2C password
+TX AE 09 00 <pwd x8> 09 <pwd x8> | rc=0 (OK)
+  Step 2: verify I2C_SSO_Dyn = 01h
+TX A6 20 04 | RX A7 -> 01 | rc=0 (OK)
+  Step 3: byte write EH_MODE
+TX AE 00 02 01 | rc=0 (OK)
+  Step 4: ACK polling (tW <= 5 ms, timeout 10 ms)
+POLL AE: 16 polls, 4183 us | ready
+  Step 5: read back EH_MODE
+TX AE 00 02 | RX AF -> 01 | rc=0 (OK)
+  Step 6: read EH_CTRL_Dyn
+TX A6 20 02 | RX A7 -> 0B | rc=0 (OK)
+  Step 7: close I2C security session (present wrong password)
+TX AE 09 00 <pwd x8> 09 <pwd x8> | rc=0 (OK)
+TX A6 20 04 | RX A7 -> 00 | rc=0 (OK)
+          I2C_SSO_Dyn = 00h -> closed
+  PASS: EH_MODE = 01h, tW = 4183 us (16 polls), EH_CTRL_Dyn = 0Bh [EH_EN=1 EH_ON=1]
+  NOTE: writing 1 does not clear EH_EN until next power cycle (Ref A: Table 43).
+
+  
