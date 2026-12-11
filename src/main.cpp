@@ -167,6 +167,9 @@ void setup() {
   btnWrite.begin(PIN_BTN_WRITE);
   pinMode(PIN_INT, INPUT);  // external pull-up; not used before later phases
 
+  // Default TX buffer is 0 (only the 128-byte UART FIFO): once full, every print blocks ~10 ms
+  // until the FIFO drains to 10 bytes, which shows up as irregular gaps between I2C transactions.
+  Serial.setTxBufferSize(2048);  // must be called before begin()
   Serial.begin(115200);
   delay(5000);  // time to open the monitor
 

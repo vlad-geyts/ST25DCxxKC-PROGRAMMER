@@ -234,6 +234,10 @@ Bus validation: LeCroy HDO4034 with I2C decoder.
     - ESP32-S3 supported CPU frequencies: 240/160/80/40/20/10 MHz. The earlier setting board_build.f_cpu = 60 MHz
       was not a valid value and the CPU fell back to 240 MHz. Changed to 80 MHz; confirmed by startup printout (2026-12-10).
     - Startup delay 5 s (2 s was too short to switch from upload to the serial monitor).
+    - Serial TX buffer set to 2048 bytes (Serial.setTxBufferSize before begin). Default is 0 = only the 128-byte
+      UART FIFO; when full, a print blocks until the FIFO drains to 10 bytes (~118 chars x 86.8 us = ~10 ms at 115200).
+      Observed in Phase 3 as inter-transaction gaps of ~1 ms / ~0.75 ms / ~11.8 ms (2026-12-11).
+    - Phase 3 verified on prototype 2026-12-11.
     - Phase 1 verified on prototype 2026-12-10: probe A6h/AEh OK, EH_MODE = 01h (factory value).
     - Phase 2 verified on prototype 2026-12-10: A7h -> 01 FF 08 00 00 00 00 00 (all factory values, VCC_ON = 1).
       Reserved 2001h reads FFh but does NOT break the sequential read (no dead state; following bytes valid).

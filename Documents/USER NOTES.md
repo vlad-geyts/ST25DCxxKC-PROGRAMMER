@@ -18,15 +18,51 @@
    `Use "Upload and Monitor"` (PlatformIO sidebar → Project Tasks → General), or run <pio run -t upload -t monitor>. The monitor opens automatically right after flashing, so a shorter delay would be enough.
 
 
-# Phase 1 is completed
-     Phase 1 works on your prototype. Both of the tag's addresses answered, and the trace TX AE 00 02 | RX AF -> 01 matches the expected sequence, with EH_MODE at its factory value 01h.
+# Tag probe on boot up
+--- ST25DVxxKC-PROGRAMMER ---
+Chip: ESP32-S3, CPU 80 MHz, SDK v5.5.5
+I2C: SDA=GPIO48 SCL=GPIO47 100000 Hz
+Probe A6h (user/dyn): OK | AEh (system): OK
+Commands: 1 = Phase 1 (read EH_MODE), 2 = Phase 2 (read dynamic regs), 3 = Phase 3 (read system regs), p = probe tag, h = help
+Buttons:  Button 1 = Phase 1, Button 2 = (Phase 4, not implemented yet)
 
-# Phase 2 is in progress
-    I've also added Phase 2 (read the dynamic registers 2000h–2007h) on serial key 2. It builds without warnings but hasn't run on hardware yet. Button 1 still runs Phase 1, so your scope setup doesn't change.
 
-    When you flash it and press 2, you should see something like
+# Phase 1
+1
+[Phase 1] Random address read: EH_MODE @ 0002h (system memory)
+TX AE 00 02 | RX AF -> 01 | rc=0 (OK)
+  EH_MODE = 01h  (b0=1: EH on demand only)
 
-    TX A6 20 00 | RX A7 -> 01 FF 08 00 00 00 00 00 | rc=0 (OK)
+
+# Phase 2
+ 2
+[Phase 2] Sequential random read: dynamic registers 2000h..2007h
+  NOTE: reading IT_STS_Dyn (2005h) clears it.
+TX A6 20 00 | RX A7 -> 01 FF 08 00 00 00 00 00 | rc=0 (OK)
   2000h GPO_CTRL_Dyn  = 01h  [GPO_EN]
+  2001h (reserved)    = FFh 
   2002h EH_CTRL_Dyn   = 08h  [VCC_ON]
-  ...
+  2003h RF_MNGT_Dyn   = 00h  []
+  2004h I2C_SSO_Dyn   = 00h  []
+  2005h IT_STS_Dyn    = 00h  []
+  2006h MB_CTRL_Dyn   = 00h  []
+  2007h MB_LEN_Dyn    = 00h 
+
+
+# Phase 3
+3
+[Phase 3] Sequential random reads: system memory (4 blocks)
+TX AE 00 00 | RX AF -> 11 0C 01 | rc=0 (OK)
+TX AE 00 0E | RX AF -> 1A | rc=0 (OK)
+TX AE 00 12 | RX AF -> 00 00 | rc=0 (OK)
+TX AE 00 17 | RX AF -> 51 FA 3D DC 65 67 51 02 E0 13 | rc=0 (OK)
+  0000h GPO1          = 11h  [FIELD_CHANGE_EN GPO_EN]
+  0001h GPO2          = 0Ch  [IT_TIME=3 -> pulse 188.1 us]
+  0002h EH_MODE       = 01h  [EH on demand only]
+  000Eh I2C_CFG       = 1Ah  [device code Ah, E0=1, RF_SWITCHOFF_EN=0]
+  0012h DSFID         = 00h
+  0013h AFI           = 00h
+  0017h IC_REF        = 51h  [ST25DV16KC / ST25DV64KC]
+  0018h UID (MSB..LSB) = E0 02 51 67 65 DC 3D FA
+  0020h IC_REV        = 13h
+  I2C_PWD (0900h) not read: requires open I2C security session (Phase 4).
