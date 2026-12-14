@@ -151,7 +151,7 @@ Bus validation: LeCroy HDO4034 with I2C decoder.
         I2C_CFG         E2=1, E1=1, E0=1        000Eh          R/W     00011010b
         DSFID           E2=1, E1=1, E0=1        0012h          RO      -
         AFI             E2=1, E1=1, E0=1        0013h          RO      00000000b
-        IC_REF          E2=1, E1=1, E0=1        0017h          RO      0101000*b  (50h = ST25DV04KC, 51h = ST25DV16KC/64KC)
+        IC_REF          E2=1, E1=1, E0=1        0017h          RO      0101000*b  (50h = ST25DV04KC, 51h = ST25DV16KC/64KC; prototype reads 51h)
         UID             E2=1, E1=1, E0=1        0018h-001Fh    RO      -          (8 bytes, top bytes E0h 02h = ISO15693 / ST manufacturer code)
         IC_REV          E2=1, E1=1, E0=1        0020h          RO      -
         I2C_PWD         E2=1, E1=1, E0=1        0900h-0907h    R/W     0          (readable ONLY if I2C security session is open)
@@ -233,19 +233,51 @@ Bus validation: LeCroy HDO4034 with I2C decoder.
         - Wrong device select (e.g. A4h)                 -> NACK on address byte (rc = 2 for probe, 4 / 0 bytes for read).
 
 
-## Reference captures (Documents folder, HDO4034, 2026-12-11)
-        File                            Content                                                  Status
-        Tag probe on boot up.jpg        S A6h P, S AEh P (~100 us each, ~242 us apart)           OK
-        Phase 1.jpg                     AE 00 02 Sr AF -> 01 P, single transaction, no STOP before Sr   OK
-        Phase 2.jpg                     A6 20 00 Sr A7 -> 01 FF 08 00 00 00 ...                  INCOMPLETE: record ends ~890 us,
-                                                                                                 last 2 bytes + NACK + STOP missing -> recapture at 200-500 us/div
-        Phase 3.jpg                     Blocks A, B, C complete; block D (AE 00 17, 10 bytes) cut off   INCOMPLETE -> recapture at 1 ms/div
-                                        Gaps ~1.0 / 0.7 / 0.85 ms: confirms Serial TX buffer fix (no ~11.8 ms gap)
-                                        VOL: SCL ~73 mV, SDA ~101 mV (limit 0.4 V); VOH ~3.2 V
-        Phase 4.jpg                     Password, SSO=01, write 00h, 16 polls, read-back 00, EH_CTRL 0Bh, session close   OK
-        Phase 4 ACK pulling.jpg         Zoom of ACKed poll (S AEh W Ack Stop), SCL ~10 us period OK
-        Phase 4 Restore command.jpg     Same sequence, read-back 01h, EH_CTRL 0Bh (EH_EN kept until power cycle)  OK
-    Recommendation: also save raw waveforms (.trc) or a LabNotebook entry alongside the screenshots.
+## Reference captures (Documents folder, HDO4034 LabNotebooks, saved 2026-12-14)
+    Analysed offline from the raw waveforms (C1 = SCL, C2 = SDA) with tools/lnb_i2c.py:
+    I2C decoded from samples, timing at 50 % crossings, rise/fall 30-70 % and 10-90 %.
+    All captures were taken with EH_MODE = 00h programmed (i.e. after Phase 4, before restore).
+
+        File                       Record             Decoded bus traffic                                                   Status
+        STDV25XXKC-PROBE.lnb       1 ms,  0.4 ns/pt   S A6 A P | S AE A P (149 us apart)                                     OK
+        STDV25XXKC-PHASE1.lnb      1 ms,  0.4 ns/pt   S AE 00 02 Sr AF -> 00 N P                                             OK
+        STDV25XXKC-PHASE2.lnb      2 ms,  0.4 ns/pt   S A6 20 00 Sr A7 -> 01 FF 0B 00 00 00 00 00 N P  (complete)            OK
+        STDV25XXKC-PHASE3.lnb      10 ms, 0.8 ns/pt   4 blocks complete: 11 0C 00 | 1A | 00 00 | 51 FA 3D DC 65 67 51 02 E0 13   OK
+        STDV25XXKC-PHASE4.lnb      20 ms, 2 ns/pt     password, SSO=01, AE 00 02 00, 15 NACK + 1 ACK polls, read-back 00,
+                                                      EH_CTRL 0B, wrong password (FF x8), SSO=00                             OK
+        STDV25XXKC-RESTORE--00001  20 ms, 2 ns/pt     password, SSO=01, AE 00 02 01, 15 NACK + 1 ACK polls, read-back 01,
+                                                      EH_CTRL 0B, wrong password, SSO=00; tW 4.40 - 4.63 ms             OK
+
+    Device identity: ST25DV64KC (confirmed by user 2026-12-14). IC_REF = 51h, UID (MSB..LSB) = E0 02 51 67 65 DC 3D FA, IC_REV = 13h.
+        User memory: 8 KB (0000h-1FFFh). MEM_SIZE (0014h-0015h) should read 07FFh.
+
+    Measured bus timing (all captures, room temperature)           Limit (Table 251)       Result
+        SCL frequency            99.98 - 100.02 kHz                50 - 1000 kHz            OK
+        tHIGH / tLOW             4.97 us / 5.03 us                 >= 0.26 / >= 0.5 us      OK
+        tHD:STA                  4.98 - 5.00 us                    >= 0.25 us               OK
+        tSU:STA (repeated START) 7.39 us                           >= 250 ns                OK
+        tSU:STO                  7.42 us                           >= 250 ns                OK
+        tBUF                     129 us min (ACK polling)          >= 1.4 us                OK
+        tSU:DAT (ESP32)          3.77 us min                       >= 50 ns                 OK
+        tHD:DAT (ESP32)          1.22 - 1.26 us                    >= 0 ns                  OK
+        tAA (tag)                169 - 212 ns                      <= 450 ns                OK
+        tW (write STOP -> ready) 4.39 - 4.63 ms (bracketed by last NACK / first ACK poll)   <= 5 ms   OK (~0.4 ms margin)
+        VOL / VOH                90 - 103 mV / 3.21 V              VOL <= 0.4 V             OK
+        tR (pull-up), 10-90 %    89 - 94 ns   (30-70 %: 35 - 40 ns; RC ~ 40 ns)     ST recommends < 120 ns   OK
+        tF, 10-90 %              16 - 22 ns   (30-70 %: 5 - 10 ns)  see NOTE 1
+        Spikes < 50 ns           none
+        Crosstalk                steady-HIGH line dips to 2.74 V min (VIH = 2.25 V, margin 0.49 V);
+                                 steady-LOW line rises to 0.24 V max (VIL = 0.96 V, margin 0.73 V)
+                                 Peaks 1-13 ns after an edge on the other line.     See NOTE 1.
+        Overshoot / undershoot   3.47 V max / -0.11 V min (ESP32 abs. max VDD + 0.3 = 3.6 V)
+        ACK-release pulses       SDA briefly high while SCL low at tag->ESP32 hand-over (tag releases at ~0.2 us,
+                                 ESP32 drives at ~1.25 us). Normal for I2C, harmless because SCL is low.
+
+    NOTE 1: Bandwidth limit (BwL) was ON for C1 and C2. Measured 10-90 % fall times (~17 ns) match the response of a
+            20 MHz limit (0.35 / 20 MHz = 17.5 ns), so the real edges are faster than measured and the tag SDA fall time
+            (Table 251: 20 - 120 ns) cannot be checked from these captures. Crosstalk peaks are also attenuated.
+            Accepted for the proof-of-concept wired prototype (2026-12-14); no further SI analysis planned.
+    NOTE 2: .lnb files are 10 - 50 MB each (~170 MB total). Consider Git LFS or keeping them out of git.
 
 
 # Firmware notes
@@ -259,8 +291,8 @@ Bus validation: LeCroy HDO4034 with I2C decoder.
       Observed in Phase 3 as inter-transaction gaps of ~1 ms / ~0.75 ms / ~11.8 ms (2026-12-11).
     - Phase 3 verified on prototype 2026-12-11.
     - Phase 4 verified on prototype 2026-12-11 (write EH_MODE = 00h and restore to 01h).
-      Measured (HDO4034, Documents/Phase 4.jpg, Phase 4 ACK pulling.jpg, room temperature):
-        tW (write STOP -> first ACKed poll)      ~4.5 ms   (spec <= 5 ms @ 85 degC; ~0.5 ms margin)
+      Measured (HDO4034, room temperature; refined 2026-12-14 from STDV25XXKC-PHASE4.lnb, see Reference captures):
+        tW (write STOP -> first ACKed poll)      4.39 - 4.63 ms   (spec <= 5 ms @ 85 degC; ~0.4 ms margin)
         Firmware-reported tW (first poll -> ready) 4164 us, 16 polls (15 NACK + 1 ACK)
         Write STOP -> first poll                  ~0.6 ms   (serial logging between Step 3 and Step 4)
         Poll period / poll duration / idle        ~237 us / ~100 us / ~140 us   (tBUF >= 1.4 us OK)
@@ -272,4 +304,9 @@ Bus validation: LeCroy HDO4034 with I2C decoder.
 
 
 # References:
-    Ref A: ST25DV04KC-datasheet.pdf (DS13519 Rev 8), Documents folder
+    Ref A: ST25DV04KC-datasheet.pdf (DS13519 Rev 8, covers ST25DV04KC/16KC/64KC), Documents folder
+    Device under test: ST25DV64KC.
+
+# Status (2026-12-14)
+    Phases 1-4 and EH_MODE restore complete and verified on the prototype (serial log + HDO4034 captures).
+    Programmer frozen as-is; further functionality may be added later.
