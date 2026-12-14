@@ -233,6 +233,21 @@ Bus validation: LeCroy HDO4034 with I2C decoder.
         - Wrong device select (e.g. A4h)                 -> NACK on address byte (rc = 2 for probe, 4 / 0 bytes for read).
 
 
+## Reference captures (Documents folder, HDO4034, 2026-12-11)
+        File                            Content                                                  Status
+        Tag probe on boot up.jpg        S A6h P, S AEh P (~100 us each, ~242 us apart)           OK
+        Phase 1.jpg                     AE 00 02 Sr AF -> 01 P, single transaction, no STOP before Sr   OK
+        Phase 2.jpg                     A6 20 00 Sr A7 -> 01 FF 08 00 00 00 ...                  INCOMPLETE: record ends ~890 us,
+                                                                                                 last 2 bytes + NACK + STOP missing -> recapture at 200-500 us/div
+        Phase 3.jpg                     Blocks A, B, C complete; block D (AE 00 17, 10 bytes) cut off   INCOMPLETE -> recapture at 1 ms/div
+                                        Gaps ~1.0 / 0.7 / 0.85 ms: confirms Serial TX buffer fix (no ~11.8 ms gap)
+                                        VOL: SCL ~73 mV, SDA ~101 mV (limit 0.4 V); VOH ~3.2 V
+        Phase 4.jpg                     Password, SSO=01, write 00h, 16 polls, read-back 00, EH_CTRL 0Bh, session close   OK
+        Phase 4 ACK pulling.jpg         Zoom of ACKed poll (S AEh W Ack Stop), SCL ~10 us period OK
+        Phase 4 Restore command.jpg     Same sequence, read-back 01h, EH_CTRL 0Bh (EH_EN kept until power cycle)  OK
+    Recommendation: also save raw waveforms (.trc) or a LabNotebook entry alongside the screenshots.
+
+
 # Firmware notes
     - Code structure: st25dv.cpp/.h driver (read, writeByte, presentPassword, waitReady), hmi.cpp/.h (buttons, LEDs), main.cpp (state machine / serial menu).
     - Write path restricted to a whitelist of addresses (EH_MODE only for now).
@@ -243,6 +258,14 @@ Bus validation: LeCroy HDO4034 with I2C decoder.
       UART FIFO; when full, a print blocks until the FIFO drains to 10 bytes (~118 chars x 86.8 us = ~10 ms at 115200).
       Observed in Phase 3 as inter-transaction gaps of ~1 ms / ~0.75 ms / ~11.8 ms (2026-12-11).
     - Phase 3 verified on prototype 2026-12-11.
+    - Phase 4 verified on prototype 2026-12-11 (write EH_MODE = 00h and restore to 01h).
+      Measured (HDO4034, Documents/Phase 4.jpg, Phase 4 ACK pulling.jpg, room temperature):
+        tW (write STOP -> first ACKed poll)      ~4.5 ms   (spec <= 5 ms @ 85 degC; ~0.5 ms margin)
+        Firmware-reported tW (first poll -> ready) 4164 us, 16 polls (15 NACK + 1 ACK)
+        Write STOP -> first poll                  ~0.6 ms   (serial logging between Step 3 and Step 4)
+        Poll period / poll duration / idle        ~237 us / ~100 us / ~140 us   (tBUF >= 1.4 us OK)
+        EH_CTRL_Dyn after write                   0Bh (EH_EN, EH_ON, VCC_ON)
+      NOTE: I2C is unencrypted - the password is visible in clear on the bus (decode row 1).
     - Phase 1 verified on prototype 2026-12-10: probe A6h/AEh OK, EH_MODE = 01h (factory value).
     - Phase 2 verified on prototype 2026-12-10: A7h -> 01 FF 08 00 00 00 00 00 (all factory values, VCC_ON = 1).
       Reserved 2001h reads FFh but does NOT break the sequential read (no dead state; following bytes valid).

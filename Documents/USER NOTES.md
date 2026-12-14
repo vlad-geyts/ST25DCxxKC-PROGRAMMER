@@ -69,7 +69,6 @@ TX AE 00 17 | RX AF -> 51 FA 3D DC 65 67 51 02 E0 13 | rc=0 (OK)
 
 
 # Phase 4
-
 How to run it:
    - Button 2 or serial key 4 writes EH_MODE = 00h (energy harvesting forced on after boot).
    - Serial key r writes EH_MODE back to the factory value 01h, using the same sequence.
@@ -85,21 +84,6 @@ Sequence:
   7. Close the session by presenting a deliberately wrong password, then check that I2C_SSO_Dyn reads 00h.
 
 Step 7 runs even when an earlier step fails, so the session never stays open. The password bytes are never printed. If any step fails, LED 2 blinks fast and the log ends with `RESULT: FAIL`.
-
-After `r`, EH_EN stays at 1 until the next power cycle. The datasheet specifies this (Table 43), so the restore doesn't treat it as a failure.
-
-
---- ST25DVxxKC-PROGRAMMER ---
-Chip: ESP32-S3, CPU 80 MHz, SDK v5.5.5
-I2C: SDA=GPIO48 SCL=GPIO47 100000 Hz
-Probe A6h (user/dyn): OK | AEh (system): OK
-Commands: 1 = Phase 1 (read EH_MODE)
-          2 = Phase 2 (read dynamic regs)
-          3 = Phase 3 (read system regs)
-          4 = Phase 4 (write EH_MODE = 00h, EH forced after boot)
-          r = restore EH_MODE to factory value 01h
-          p = probe tag, h = help
-Buttons:  Button 1 = Phase 1, Button 2 = Phase 4
 
 4
 [Phase 4] Write EH_MODE @ 0002h = 00h (EH forced after boot)
@@ -120,6 +104,10 @@ TX AE 09 00 <pwd x8> 09 <pwd x8> | rc=0 (OK)
 TX A6 20 04 | RX A7 -> 00 | rc=0 (OK)
           I2C_SSO_Dyn = 00h -> closed
   PASS: EH_MODE = 00h, tW = 4185 us (16 polls), EH_CTRL_Dyn = 0Bh [EH_EN=1 EH_ON=1]
+
+
+# Phase RESTORE
+After `r`, EH_EN stays at 1 until the next power cycle. The datasheet specifies this (Table 43), so the restore doesn't treat it as a failure.
 
   r
 [Phase 4] Write EH_MODE @ 0002h = 01h (restore factory: EH on demand only)
